@@ -13,6 +13,7 @@ import {
   deleteAnswer,
   submitAttempt,
   getResult,
+  getApiConfig,
 } from "../api/trainerApi.js";
 import type { Result, Attempt, SetSummary } from "../api/types.js";
 
@@ -28,9 +29,8 @@ type AttemptScreenProps = {
 
 export function AttemptScreen({ set }: AttemptScreenProps) {
   const setId = set.id;
-  const storageKey = getStorageKey(setId);
+  const storageKey = getStorageKey(setId, getApiConfig().baseUrl);
 
-  // Задания хранятся в состоянии, заполняются из ответа сервера
   const [tasks, setTasks] = useState<Task[]>([]);
 
   const initialState: AttemptState = {
@@ -42,6 +42,7 @@ export function AttemptScreen({ set }: AttemptScreenProps) {
 
   const [state, dispatch] = useReducer(reducer, initialState);
   const [uiWarning, setUiWarning] = useState<string | undefined>(undefined);
+  const [initError, setInitError] = useState<string | null>(null);
   const [isInitialLoad, setIsInitialLoad] = useState(true);
 
   const [saveRequests, setSaveRequests] = useState<Record<string, RequestState>>({});
@@ -51,41 +52,42 @@ export function AttemptScreen({ set }: AttemptScreenProps) {
 
   const [initKey, setInitKey] = useState(0);
 
+  // 1. Инициализация попытки
   useEffect(() => {
     setIsInitialLoad(true);
     const initAttempt = async () => {
       try {
         const raw = localStorage.getItem(storageKey);
         const draft = readDraft(raw, setId);
-        let attemptId = draft?.attemptId || null;
+        const pointer = draft?.attemptId || null;
         let serverAttempt: Attempt | null = null;
 
-        if (attemptId) {
+        
+        if (pointer) {
           try {
-            serverAttempt = await getAttempt(attemptId);
+            serverAttempt = await getAttempt(pointer);
           } catch (e: any) {
-            if (e.message?.includes("не найдена")) {
-              attemptId = null;
-            } else {
-              throw e;
-            }
+            setInitError(
+              `Сервер не вернул попытку ${pointer}: ${e.message}. ` +
+                `Подтверждённое состояние восстановить нельзя.`
+            );
+            return;
           }
         }
 
-        if (!attemptId) {
-          const newAttempt = await createAttempt(setId);
-          attemptId = newAttempt.id;
-          serverAttempt = newAttempt;
+        
+        if (!serverAttempt) {
+          serverAttempt = await createAttempt(setId);
         }
 
-        // Берём задания из ответа сервера (A6: attempt.tasks)
+        
         if (!serverAttempt?.tasks || serverAttempt.tasks.length === 0) {
           throw new Error("Сервер не вернул задания попытки (tasks)");
         }
         setTasks(serverAttempt.tasks);
 
         const answers = serverAttempt?.answers || draft?.answers || [];
-        dispatch({ type: "attemptLoaded", attemptId, answers });
+        dispatch({ type: "attemptLoaded", attemptId: serverAttempt.id, answers });
 
         if (serverAttempt && serverAttempt.status === "submitted") {
           dispatch({ type: "submitted" });
@@ -100,6 +102,7 @@ export function AttemptScreen({ set }: AttemptScreenProps) {
     initAttempt();
   }, [storageKey, setId, initKey]);
 
+  // 2. Сохранение черновика в localStorage
   useEffect(() => {
     if (isInitialLoad || !state.attemptId) return;
     const draft = {
@@ -117,6 +120,7 @@ export function AttemptScreen({ set }: AttemptScreenProps) {
     }
   }, [storageKey, setId, state, tasks.length, isInitialLoad]);
 
+  // 3. Сохранение ответа на сервере
   const handleSaveAnswer = async (answer: Answer) => {
     if (!state.attemptId || state.status === "submitted") return;
 
@@ -141,6 +145,7 @@ export function AttemptScreen({ set }: AttemptScreenProps) {
     }
   };
 
+  // 3.1 Удаление ответа
   const handleDeleteAnswer = async (taskId: string) => {
     if (!state.attemptId || state.status === "submitted") return;
     setDeleteRequests((prev) => ({ ...prev, [taskId]: { status: "loading" } }));
@@ -156,6 +161,7 @@ export function AttemptScreen({ set }: AttemptScreenProps) {
     }
   };
 
+  // 4. Явный повтор при ошибке сохранения
   const handleRetrySave = async (taskId: string) => {
     const answer = state.answers.find((a) => a.taskId === taskId);
     if (answer) {
@@ -163,6 +169,7 @@ export function AttemptScreen({ set }: AttemptScreenProps) {
     }
   };
 
+  // 5. Завершение попытки
   const handleFinish = async () => {
     if (!state.attemptId) return;
 
@@ -194,10 +201,18 @@ export function AttemptScreen({ set }: AttemptScreenProps) {
     }
   };
 
+  // 6. Явное начало новой попытки после нечитаемой прежней
+  const handleStartFresh = () => {
+    localStorage.removeItem(storageKey);
+    setInitError(null);
+    setInitKey((k) => k + 1);
+  };
+
   const handleRestart = () => {
     dispatch({ type: "reset" });
     localStorage.removeItem(storageKey);
     setUiWarning(undefined);
+    setInitError(null);
     setResult(null);
     setSubmitRequest({ status: "idle" });
     setSaveRequests({});
@@ -207,6 +222,31 @@ export function AttemptScreen({ set }: AttemptScreenProps) {
 
   if (isInitialLoad) {
     return <div style={{ padding: "2rem", textAlign: "center" }}>Инициализация попытки...</div>;
+  }
+
+  
+  if (initError) {
+    return (
+      <section style={{ maxWidth: "800px", margin: "2rem auto", fontFamily: "sans-serif" }}>
+        <div style={{ padding: "1rem", backgroundColor: "#f8d7da", borderRadius: "4px", marginBottom: "1rem" }}>
+          ⚠️ {initError}
+        </div>
+        <div style={{ display: "flex", gap: "1rem" }}>
+          <button onClick={handleStartFresh} style={{ padding: "0.75rem 1.5rem", cursor: "pointer" }}>
+            Начать новую попытку
+          </button>
+          <button
+            onClick={() => {
+              setInitError(null);
+              setInitKey((k) => k + 1);
+            }}
+            style={{ padding: "0.75rem 1.5rem", cursor: "pointer" }}
+          >
+            Повторить чтение
+          </button>
+        </div>
+      </section>
+    );
   }
 
   // Собираем TrainingSet из SetSummary + tasks из сервера для getProgress
@@ -219,6 +259,7 @@ export function AttemptScreen({ set }: AttemptScreenProps) {
   const currentSaveState = currentTask ? saveRequests[currentTask.id] : undefined;
   const currentDeleteState = currentTask ? deleteRequests[currentTask.id] : undefined;
 
+  // Экран результата
   if (state.status === "submitted" && result) {
     return (
       <section style={{ maxWidth: "800px", margin: "2rem auto", fontFamily: "sans-serif" }}>
@@ -260,7 +301,23 @@ export function AttemptScreen({ set }: AttemptScreenProps) {
     );
   }
 
-  if (!currentTask) return <p>Заданий нет.</p>;
+  // Заданий нет: предупреждение должно быть ВИДНО, а не спрятано за ранним выходом
+  if (!currentTask) {
+    return (
+      <section style={{ maxWidth: "800px", margin: "2rem auto", fontFamily: "sans-serif" }}>
+        {uiWarning ? (
+          <div style={{ padding: "1rem", backgroundColor: "#fff3cd", border: "1px solid #ffeeba", borderRadius: "4px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span>⚠️ {uiWarning}</span>
+            <button onClick={() => setInitKey((k) => k + 1)} style={{ marginLeft: "1rem", padding: "0.5rem 1rem", cursor: "pointer" }}>
+              Повторить
+            </button>
+          </div>
+        ) : (
+          <p>Заданий нет.</p>
+        )}
+      </section>
+    );
+  }
 
   return (
     <section style={{ maxWidth: "800px", margin: "2rem auto", fontFamily: "sans-serif" }}>

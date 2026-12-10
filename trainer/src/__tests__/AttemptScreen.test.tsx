@@ -3,8 +3,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AttemptScreen } from "../components/AttemptScreen";
 import type { TrainingSet } from "../domain/domain";
-import * as trainerApi from "../api/trainerApi";
 import type { SetSummary } from "../api/types";
+import * as trainerApi from "../api/trainerApi";
 
 // Мокаем весь модуль API — тесты не зависят от сети
 vi.mock("../api/trainerApi", () => ({
@@ -14,6 +14,7 @@ vi.mock("../api/trainerApi", () => ({
   deleteAnswer: vi.fn(),
   submitAttempt: vi.fn(),
   getResult: vi.fn(),
+  getApiConfig: vi.fn(() => ({ baseUrl: "http://localhost:3001", accessCode: "" })),
 }));
 
 const mockTrainingSet: TrainingSet = {
@@ -44,7 +45,7 @@ describe("AttemptScreen", () => {
       setId: "test-set-1",
       status: "in-progress",
       answers: [],
-      tasks: mockTrainingSet.tasks
+      tasks: mockTrainingSet.tasks,
     });
     vi.mocked(trainerApi.saveAnswer).mockResolvedValue({} as any);
     vi.mocked(trainerApi.deleteAnswer).mockResolvedValue({} as any);
@@ -52,7 +53,6 @@ describe("AttemptScreen", () => {
 
   it("успешно инициализируется и отображает первое задание", async () => {
     render(<AttemptScreen set={mockSet} />);
-
     expect(await screen.findByText(/Задание 1 из 2/i)).toBeInTheDocument();
     expect(trainerApi.createAttempt).toHaveBeenCalledWith("test-set-1");
   });
@@ -65,7 +65,9 @@ describe("AttemptScreen", () => {
     await user.type(textarea, "   ");
 
     expect(screen.getByText(/Прогресс: 0\/2/i)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /сохранить ответ/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /сохранить ответ/i })
+    ).not.toBeInTheDocument();
   });
 
   it("непустой ввод засчитывается как ответ", async () => {
@@ -84,7 +86,6 @@ describe("AttemptScreen", () => {
 
     const textarea = screen.getByRole("textbox", { name: /ваш ответ/i });
     await user.type(textarea, "Замыкание — это функция");
-
     await user.click(screen.getByRole("button", { name: /сохранить ответ/i }));
     await screen.findByText(/Сохранено/i);
 
@@ -93,7 +94,6 @@ describe("AttemptScreen", () => {
 
     await user.click(screen.getByRole("button", { name: /назад/i }));
     expect(await screen.findByText(/Задание 1 из 2/i)).toBeInTheDocument();
-
     expect(screen.getByRole("textbox", { name: /ваш ответ/i })).toHaveValue(
       "Замыкание — это функция"
     );
@@ -101,13 +101,11 @@ describe("AttemptScreen", () => {
 
   it("показывает ошибку при сохранении, сохраняет ввод и даёт повтор", async () => {
     vi.mocked(trainerApi.saveAnswer).mockRejectedValueOnce(new Error("Сетевая ошибка"));
-
     render(<AttemptScreen set={mockSet} />);
     await screen.findByText(/Задание 1 из 2/i);
 
     const textarea = screen.getByRole("textbox", { name: /ваш ответ/i });
     await user.type(textarea, "Мой ответ");
-
     await user.click(screen.getByRole("button", { name: /сохранить ответ/i }));
 
     expect(await screen.findByText(/Сетевая ошибка/i)).toBeInTheDocument();

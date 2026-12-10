@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { configureApi, getAvailableSets } from "../api/trainerApi";
-import type { AvailableSetsResponse } from "../api/types";
+import { configureApi, getAvailableSets } from "../api/trainerApi.js";
+import type { AvailableSetsResponse } from "../api/types.js";
 
 type ConnectScreenProps = {
   onSuccess: (response: AvailableSetsResponse) => void;
@@ -29,12 +29,16 @@ export function ConnectScreen({ onSuccess }: ConnectScreenProps) {
   return (
     <section style={{ maxWidth: "500px", margin: "4rem auto", fontFamily: "sans-serif" }}>
       <h1>Подключение к API</h1>
-      
+
       <div style={{ marginBottom: "1rem" }}>
-        <label style={{ display: "block", marginBottom: "0.5rem", fontWeight: "bold" }}>
+        <label
+          htmlFor="api-url"
+          style={{ display: "block", marginBottom: "0.5rem", fontWeight: "bold" }}
+        >
           Адрес API:
         </label>
         <input
+          id="api-url"
           type="text"
           value={baseUrl}
           onChange={(e) => setBaseUrl(e.target.value)}
@@ -43,10 +47,14 @@ export function ConnectScreen({ onSuccess }: ConnectScreenProps) {
       </div>
 
       <div style={{ marginBottom: "1rem" }}>
-        <label style={{ display: "block", marginBottom: "0.5rem", fontWeight: "bold" }}>
+        <label
+          htmlFor="access-code"
+          style={{ display: "block", marginBottom: "0.5rem", fontWeight: "bold" }}
+        >
           Код доступа:
         </label>
         <input
+          id="access-code"
           type="text"
           value={accessCode}
           onChange={(e) => setAccessCode(e.target.value)}
