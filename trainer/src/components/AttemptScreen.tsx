@@ -1,5 +1,5 @@
 import { useState, useReducer, useEffect } from "react";
-import type { TrainingSet, Answer } from "../domain/domain.js";
+import type { TrainingSet, Answer, Task } from "../domain/domain.js";
 import { getProgress } from "../domain/domain.js";
 import type { AttemptState } from "../utils/draftValidation.js";
 import { readDraft } from "../utils/draftValidation.js";
@@ -12,11 +12,10 @@ import {
   saveAnswer,
   deleteAnswer,
   submitAttempt,
-  getResult, 
+  getResult,
 } from "../api/trainerApi.js";
-import type { Result, Attempt } from "../api/types.js";
+import type { Result, Attempt, SetSummary } from "../api/types.js";
 
-// Состояние любого HTTP-запроса
 type RequestState =
   | { status: "idle" }
   | { status: "loading" }
@@ -24,13 +23,15 @@ type RequestState =
   | { status: "error"; message: string };
 
 type AttemptScreenProps = {
-  trainingSet: TrainingSet;
+  set: SetSummary;
 };
 
-export function AttemptScreen({ trainingSet }: AttemptScreenProps) {
-  const tasks = trainingSet.tasks;
-  const setId = trainingSet.id;
+export function AttemptScreen({ set }: AttemptScreenProps) {
+  const setId = set.id;
   const storageKey = getStorageKey(setId);
+
+  // Задания хранятся в состоянии, заполняются из ответа сервера
+  const [tasks, setTasks] = useState<Task[]>([]);
 
   const initialState: AttemptState = {
     currentIndex: 0,
@@ -43,52 +44,49 @@ export function AttemptScreen({ trainingSet }: AttemptScreenProps) {
   const [uiWarning, setUiWarning] = useState<string | undefined>(undefined);
   const [isInitialLoad, setIsInitialLoad] = useState(true);
 
-  // Состояния HTTP-запросов
   const [saveRequests, setSaveRequests] = useState<Record<string, RequestState>>({});
-  const [deleteRequests, setDeleteRequests] = useState<Record<string, RequestState>>({}); 
+  const [deleteRequests, setDeleteRequests] = useState<Record<string, RequestState>>({});
   const [submitRequest, setSubmitRequest] = useState<RequestState>({ status: "idle" });
   const [result, setResult] = useState<Result | null>(null);
 
-  // счётчик перезапуска инициализации
   const [initKey, setInitKey] = useState(0);
 
-  // 1. Инициализация попытки 
   useEffect(() => {
-    setIsInitialLoad(true); // показываем загрузку при каждом перезапуске
+    setIsInitialLoad(true);
     const initAttempt = async () => {
       try {
-        // Читаем attemptId из localStorage (если есть)
         const raw = localStorage.getItem(storageKey);
         const draft = readDraft(raw, setId);
         let attemptId = draft?.attemptId || null;
         let serverAttempt: Attempt | null = null;
 
-        // Пытаемся прочитать существующую попытку с сервера
         if (attemptId) {
           try {
             serverAttempt = await getAttempt(attemptId);
           } catch (e: any) {
-            // Если 404 (сервер перезапустился) — attemptId устарел
             if (e.message?.includes("не найдена")) {
               attemptId = null;
             } else {
-              throw e; // Сетевая ошибка — показываем предупреждение
+              throw e;
             }
           }
         }
 
-        // Если попытки нет — создаём новую
         if (!attemptId) {
           const newAttempt = await createAttempt(setId);
           attemptId = newAttempt.id;
           serverAttempt = newAttempt;
         }
 
-        // Восстанавливаем ответы (серверные имеют приоритет)
+        // Берём задания из ответа сервера (A6: attempt.tasks)
+        if (!serverAttempt?.tasks || serverAttempt.tasks.length === 0) {
+          throw new Error("Сервер не вернул задания попытки (tasks)");
+        }
+        setTasks(serverAttempt.tasks);
+
         const answers = serverAttempt?.answers || draft?.answers || [];
         dispatch({ type: "attemptLoaded", attemptId, answers });
 
-        // завершённая попытка после перезагрузки открывает результат, а не форму
         if (serverAttempt && serverAttempt.status === "submitted") {
           dispatch({ type: "submitted" });
           setResult(await getResult(serverAttempt.id));
@@ -102,7 +100,6 @@ export function AttemptScreen({ trainingSet }: AttemptScreenProps) {
     initAttempt();
   }, [storageKey, setId, initKey]);
 
-  // 2. Cохранение черновика в localstorage 
   useEffect(() => {
     if (isInitialLoad || !state.attemptId) return;
     const draft = {
@@ -120,16 +117,13 @@ export function AttemptScreen({ trainingSet }: AttemptScreenProps) {
     }
   }, [storageKey, setId, state, tasks.length, isInitialLoad]);
 
-  // 3. Сохранение ответа на сервере
   const handleSaveAnswer = async (answer: Answer) => {
     if (!state.attemptId || state.status === "submitted") return;
 
-    // Обновляем локальное состояние сразу
     dispatch({ type: "answerChanged", answer });
     setSaveRequests((prev) => ({ ...prev, [answer.taskId]: { status: "loading" } }));
 
     try {
-      // Пустой текст = DELETE, непустой = PUT
       if (answer.kind === "short-text" && answer.text.trim() === "") {
         await deleteAnswer(state.attemptId, answer.taskId);
       } else {
@@ -140,7 +134,6 @@ export function AttemptScreen({ trainingSet }: AttemptScreenProps) {
         setSaveRequests((prev) => ({ ...prev, [answer.taskId]: { status: "idle" } }));
       }, 2000);
     } catch (e: any) {
-      // В catch НЕ стираем локальный ввод — только показываем ошибку
       setSaveRequests((prev) => ({
         ...prev,
         [answer.taskId]: { status: "error", message: e.message },
@@ -148,16 +141,14 @@ export function AttemptScreen({ trainingSet }: AttemptScreenProps) {
     }
   };
 
-  // 3.1 Удаление ответа 
   const handleDeleteAnswer = async (taskId: string) => {
     if (!state.attemptId || state.status === "submitted") return;
     setDeleteRequests((prev) => ({ ...prev, [taskId]: { status: "loading" } }));
     try {
       await deleteAnswer(state.attemptId, taskId);
-      dispatch({ type: "answerRemoved", taskId }); // только после подтверждения сервера
+      dispatch({ type: "answerRemoved", taskId });
       setDeleteRequests((prev) => ({ ...prev, [taskId]: { status: "idle" } }));
     } catch (e: any) {
-      // Ответ остаётся на экране, ошибка видна, есть явный повтор
       setDeleteRequests((prev) => ({
         ...prev,
         [taskId]: { status: "error", message: e.message },
@@ -165,7 +156,6 @@ export function AttemptScreen({ trainingSet }: AttemptScreenProps) {
     }
   };
 
-  // 4. Явный повтор при ошибке
   const handleRetrySave = async (taskId: string) => {
     const answer = state.answers.find((a) => a.taskId === taskId);
     if (answer) {
@@ -173,7 +163,6 @@ export function AttemptScreen({ trainingSet }: AttemptScreenProps) {
     }
   };
 
-  // 5. Завершение попытки 
   const handleFinish = async () => {
     if (!state.attemptId) return;
 
@@ -213,13 +202,15 @@ export function AttemptScreen({ trainingSet }: AttemptScreenProps) {
     setSubmitRequest({ status: "idle" });
     setSaveRequests({});
     setDeleteRequests({});
-    setInitKey((k) => k + 1); 
+    setInitKey((k) => k + 1);
   };
 
   if (isInitialLoad) {
     return <div style={{ padding: "2rem", textAlign: "center" }}>Инициализация попытки...</div>;
   }
 
+  // Собираем TrainingSet из SetSummary + tasks из сервера для getProgress
+  const trainingSet: TrainingSet = { id: set.id, title: set.title, tasks };
   const progress = getProgress(trainingSet, state.answers);
   const currentTask = tasks[state.currentIndex];
   const currentAnswer = currentTask
@@ -228,13 +219,11 @@ export function AttemptScreen({ trainingSet }: AttemptScreenProps) {
   const currentSaveState = currentTask ? saveRequests[currentTask.id] : undefined;
   const currentDeleteState = currentTask ? deleteRequests[currentTask.id] : undefined;
 
-  // Экран результата
   if (state.status === "submitted" && result) {
     return (
       <section style={{ maxWidth: "800px", margin: "2rem auto", fontFamily: "sans-serif" }}>
-        <h1>{trainingSet.title} — Результат</h1>
+        <h1>{set.title} — Результат</h1>
 
-        {/* различаем pending-review и graded, null не подменяем нулём */}
         {result.status === "pending-review" ? (
           <div style={{ padding: "1rem", backgroundColor: "#fff3cd", border: "1px solid #ffeeba", borderRadius: "4px", marginBottom: "1rem" }}>
             ⏳ <strong>Ожидание проверки.</strong> Некоторые ответы требуют ручной оценки преподавателем.
@@ -276,7 +265,7 @@ export function AttemptScreen({ trainingSet }: AttemptScreenProps) {
   return (
     <section style={{ maxWidth: "800px", margin: "2rem auto", fontFamily: "sans-serif" }}>
       <header style={{ marginBottom: "2rem" }}>
-        <h1>{trainingSet.title}</h1>
+        <h1>{set.title}</h1>
         <div style={{ display: "flex", justifyContent: "space-between", color: "#666" }}>
           <span>Задание {state.currentIndex + 1} из {tasks.length}</span>
           <span>Прогресс: {progress.completed}/{progress.total}</span>
@@ -286,7 +275,6 @@ export function AttemptScreen({ trainingSet }: AttemptScreenProps) {
       {uiWarning && (
         <div style={{ padding: "1rem", backgroundColor: "#fff3cd", border: "1px solid #ffeeba", borderRadius: "4px", marginBottom: "1rem", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <span>⚠️ {uiWarning}</span>
-          {/*явный повтор инициализации */}
           <button onClick={() => setInitKey((k) => k + 1)} style={{ marginLeft: "1rem", padding: "0.5rem 1rem", cursor: "pointer" }}>
             Повторить
           </button>
@@ -297,7 +285,6 @@ export function AttemptScreen({ trainingSet }: AttemptScreenProps) {
         task={currentTask}
         answer={currentAnswer}
         onChange={(next) => {
-          // Для radio-кнопок сохраняем сразу, для текста — только локально обновляем
           if (next.kind === "single-choice") {
             handleSaveAnswer(next);
           } else {
@@ -306,7 +293,6 @@ export function AttemptScreen({ trainingSet }: AttemptScreenProps) {
         }}
       />
 
-      {/* Кнопки сохранения/удаления и статусы запросов */}
       <div style={{ display: "flex", gap: "1rem", marginTop: "1rem", alignItems: "center", flexWrap: "wrap" }}>
         {currentAnswer && currentAnswer.kind === "short-text" && (
           <button
@@ -363,7 +349,6 @@ export function AttemptScreen({ trainingSet }: AttemptScreenProps) {
         )}
       </div>
 
-      {/* Навигация */}
       <div style={{ display: "flex", gap: "1rem", marginTop: "2rem" }}>
         <button
           onClick={() => dispatch({ type: "moved", index: Math.max(state.currentIndex - 1, 0) })}

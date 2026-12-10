@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { AttemptScreen } from "../components/AttemptScreen";
 import type { TrainingSet } from "../domain/domain";
 import * as trainerApi from "../api/trainerApi";
+import type { SetSummary } from "../api/types";
 
 // Мокаем весь модуль API — тесты не зависят от сети
 vi.mock("../api/trainerApi", () => ({
@@ -24,6 +25,12 @@ const mockTrainingSet: TrainingSet = {
   ],
 };
 
+const mockSet: SetSummary = {
+  id: "test-set-1",
+  title: "Тестовый набор",
+  taskCount: 2,
+};
+
 describe("AttemptScreen", () => {
   let user: ReturnType<typeof userEvent.setup>;
 
@@ -37,20 +44,21 @@ describe("AttemptScreen", () => {
       setId: "test-set-1",
       status: "in-progress",
       answers: [],
+      tasks: mockTrainingSet.tasks
     });
     vi.mocked(trainerApi.saveAnswer).mockResolvedValue({} as any);
     vi.mocked(trainerApi.deleteAnswer).mockResolvedValue({} as any);
   });
 
   it("успешно инициализируется и отображает первое задание", async () => {
-    render(<AttemptScreen trainingSet={mockTrainingSet} />);
+    render(<AttemptScreen set={mockSet} />);
 
     expect(await screen.findByText(/Задание 1 из 2/i)).toBeInTheDocument();
     expect(trainerApi.createAttempt).toHaveBeenCalledWith("test-set-1");
   });
 
   it("пробельный ввод не засчитывается как ответ", async () => {
-    render(<AttemptScreen trainingSet={mockTrainingSet} />);
+    render(<AttemptScreen set={mockSet} />);
     await screen.findByText(/Задание 1 из 2/i);
 
     const textarea = screen.getByRole("textbox", { name: /ваш ответ/i });
@@ -61,7 +69,7 @@ describe("AttemptScreen", () => {
   });
 
   it("непустой ввод засчитывается как ответ", async () => {
-    render(<AttemptScreen trainingSet={mockTrainingSet} />);
+    render(<AttemptScreen set={mockSet} />);
     await screen.findByText(/Задание 1 из 2/i);
 
     const textarea = screen.getByRole("textbox", { name: /ваш ответ/i });
@@ -71,7 +79,7 @@ describe("AttemptScreen", () => {
   });
 
   it("сохраняет ответ при навигации назад и вперёд", async () => {
-    render(<AttemptScreen trainingSet={mockTrainingSet} />);
+    render(<AttemptScreen set={mockSet} />);
     await screen.findByText(/Задание 1 из 2/i);
 
     const textarea = screen.getByRole("textbox", { name: /ваш ответ/i });
@@ -94,7 +102,7 @@ describe("AttemptScreen", () => {
   it("показывает ошибку при сохранении, сохраняет ввод и даёт повтор", async () => {
     vi.mocked(trainerApi.saveAnswer).mockRejectedValueOnce(new Error("Сетевая ошибка"));
 
-    render(<AttemptScreen trainingSet={mockTrainingSet} />);
+    render(<AttemptScreen set={mockSet} />);
     await screen.findByText(/Задание 1 из 2/i);
 
     const textarea = screen.getByRole("textbox", { name: /ваш ответ/i });

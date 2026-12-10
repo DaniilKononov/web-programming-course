@@ -1,4 +1,4 @@
-import type { Answer } from "../domain/domain.js";
+import type { Answer, Task } from "../domain/domain.js";
 
 export type SetSummary = {
     id: string;
@@ -14,6 +14,7 @@ export type Attempt = {
     id: string;
     setId: string;
     status: AttemptStatus;
+    tasks?: Task[]; 
     answers: Answer[];
 };
 
