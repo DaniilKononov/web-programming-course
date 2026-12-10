@@ -1,6 +1,5 @@
 import type { Answer } from "../domain/domain.js";
 
-
 export type SetSummary = {
     id: string;
     title: string;
@@ -39,5 +38,12 @@ export type ApiErrorBody = {
     error: { code: string; message: string};
 
 
+
 }
+
+export type AvailableSetsResponse = {
+  sets: SetSummary[];
+  currentAttemptId: string | null;
+};
+
 
